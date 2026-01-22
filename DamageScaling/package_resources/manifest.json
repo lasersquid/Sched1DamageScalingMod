@@ -1,0 +1,9 @@
+{
+    "name": "ProduceMore%%ARCH%%",
+    "version_number": "%%VERSION%%",
+    "website_url": "https://github.com/lasersquid/Sched1ProduceMoreMod",
+    "description": "Configure station speed, employee work animation speed, stack limits, and more.",
+    "dependencies": [
+	"LavaGang-MelonLoader-0.7.0"
+    ]
+}
