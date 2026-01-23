@@ -5,17 +5,28 @@ using System.Reflection;
 using System.Reflection.Emit;
 using UnityEngine;
 using UnityEngine.Events;
+using Il2CppScheduleOne.NPCs.Behaviour;
+
+
 
 #if MONO_BUILD
 using FishNet;
-using StringArray = string[];
+using ScheduleOne.AvatarFramework.Equipping;
+using ScheduleOne.Combat;
+using ScheduleOne.DevUtilities;
+using ScheduleOne.Equipping;
 using ScheduleOne.NPCs;
 using ScheduleOne.PlayerScripts;
+using ScheduleOne.PlayerScripts.Health;
+using StringArray = string[];
 #else
 using Il2CppFishNet;
 using Il2CppInterop.Runtime.InteropTypes;
 using Il2CppInterop.Runtime;
+using Il2CppScheduleOne.AvatarFramework.Equipping;
 using Il2CppScheduleOne.Combat;
+using Il2CppScheduleOne.DevUtilities;
+using Il2CppScheduleOne.Equipping;
 using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.PlayerScripts;
 using Il2CppScheduleOne.PlayerScripts.Health;
@@ -28,6 +39,8 @@ namespace DamageScaling
     {
         public static DamageScalingMod Mod;
         private static Assembly S1Assembly;
+        private static HashSet<UnityEngine.Object> modifiedWeapons;
+        private static Dictionary<string, WeaponForce> originalWeaponForces;
 
         public static void Initialize(DamageScalingMod mod)
         {
@@ -35,6 +48,13 @@ namespace DamageScaling
 #if !MONO_BUILD
             S1Assembly = AppDomain.CurrentDomain.GetAssemblies().First((Assembly a) => a.GetName().Name == "Assembly-CSharp");
 #endif
+            modifiedWeapons = new HashSet<UnityEngine.Object>(new UnityObjectComparer());
+            originalWeaponForces = new Dictionary<string, WeaponForce>();
+        }
+
+        public static void Reset()
+        {
+            modifiedWeapons.Clear();
         }
 
         // Reflection convenience methods.
@@ -283,29 +303,158 @@ namespace DamageScaling
         {
             return Mod.melonPrefs.GetEntry<T>(pref).Value;
         }
+
+
+        // Mod-specific helper functions
+
+        public static bool HasWeaponBeenAdded(UnityEngine.Object weapon)
+        {
+            return modifiedWeapons.Contains(weapon);
+        }
+
+        public static void AddWeapon(UnityEngine.Object weapon)
+        {
+            modifiedWeapons.Add(weapon);
+        }
+
+        
+
+        public static WeaponForce GetOriginalWeaponForce(string id)
+        {
+            return originalWeaponForces.GetValueOrDefault(id);
+        }
+
+        public static void AddOriginalWeaponForce(string id, WeaponForce weaponForce)
+        {
+            if (!originalWeaponForces.ContainsKey(id))
+            {
+                Log($"Added weapon {id} with damage {weaponForce.minDamage}-{weaponForce.maxDamage} and force {weaponForce.minForce}-{weaponForce.maxForce}.");
+                originalWeaponForces.Add(id, weaponForce);
+            }
+        }
     }
 
+    public class WeaponForce 
+    {
+        public float minDamage;
+        public float maxDamage;
+        public float minForce;
+        public float maxForce;
+        public WeaponForce(float minDamage, float maxDamage, float minForce, float maxForce)
+        {
+            this.minDamage = minDamage;
+            this.maxDamage = maxDamage;
+            this.minForce = minForce;
+            this.maxForce = maxForce;
+        }
+    }
 
     [HarmonyPatch]
     public class DamageScalingPatches
     {
+        [HarmonyPatch(typeof(PunchController), "Punch")]
+        [HarmonyPrefix]
+        public static void PunchPrefix(PunchController __instance)
+        {
+            string id = "playerpunch";
+            WeaponForce origForce = Utils.GetOriginalWeaponForce(id);
+            if (origForce == null)
+            {
+                origForce = new WeaponForce(__instance.MinPunchDamage, __instance.MaxPunchDamage, __instance.MinPunchForce, __instance.MaxPunchForce);
+                Utils.AddOriginalWeaponForce(id, origForce);
+            }
+        
+            float damageMultiplier = Utils.GetMelonPref<float>("PunchDamageMultiplier");
+            float forceMultiplier = Utils.GetMelonPref<float>("PunchForceMultiplier");
+
+            __instance.MinPunchDamage = origForce.minDamage * damageMultiplier;
+            __instance.MaxPunchDamage = origForce.maxDamage * damageMultiplier;
+            __instance.MinPunchForce = origForce.minForce * forceMultiplier;
+            __instance.MaxPunchForce = origForce.maxForce * forceMultiplier;
+        }
+
+        // Modified NPC weapons. Maybe in the future this can be a full feature?
+        // [HarmonyPatch(typeof(AvatarWeapon), "Equip")]
+        // [HarmonyPrefix]
+        public static void EquipPrefix(AvatarWeapon __instance)
+        {
+            if (__instance.avatar == Player.Local.Avatar)
+            {
+                if (!Utils.HasWeaponBeenAdded(__instance))
+                {
+                    if (Utils.Is<AvatarMeleeWeapon>(__instance))
+                    {
+                        AvatarMeleeWeapon weapon = Utils.CastTo<AvatarMeleeWeapon>(__instance);
+                        weapon.Damage *= Utils.GetMelonPref<float>("MeleeDamageMultiplier");
+                        weapon.ImpactForce *= Utils.GetMelonPref<float>("MeleeForceMultiplier");
+                    }
+                    else if (Utils.Is<AvatarRangedWeapon>(__instance))
+                    {
+                        AvatarRangedWeapon weapon = Utils.CastTo<AvatarRangedWeapon>(__instance);
+                        weapon.Damage *= Utils.GetMelonPref<float>("RangedDamageMultiplier");
+                        weapon.ImpactForce *= Utils.GetMelonPref<float>("RangedForceMultiplier");
+                    }
+                    else
+                    {
+                        Utils.Warn($"Weapon {__instance.name} ({Utils.GetType(__instance)}) isn't melee or ranged?");
+                    }
+                    Utils.AddWeapon(__instance);
+                }
+            }
+        }
+
+        
+        [HarmonyPatch(typeof(Equippable_MeleeWeapon), "Equip")]
+        [HarmonyPostfix]
+        public static void EquippableMeleeWeaponEquipPostfix(Equippable_MeleeWeapon __instance)
+        {
+            string id = __instance.itemInstance.Definition.ID;
+            WeaponForce origForce = Utils.GetOriginalWeaponForce(id);
+            if (origForce == null)
+            {
+                origForce = new WeaponForce(__instance.MinDamage, __instance.MaxDamage, __instance.MinForce, __instance.MaxForce);
+                Utils.AddOriginalWeaponForce(id, origForce);
+            }
+
+            float damageMultiplier = Utils.GetMelonPref<float>("MeleeDamageMultiplier");
+            float forceMultiplier = Utils.GetMelonPref<float>("MeleeForceMultiplier");
+            __instance.MinDamage = origForce.minDamage * damageMultiplier;
+            __instance.MaxDamage = origForce.maxDamage * damageMultiplier;
+            __instance.MinForce  = origForce.minForce * forceMultiplier;
+            __instance.MaxForce  = origForce.maxForce * forceMultiplier;
+        }
+
+        [HarmonyPatch(typeof(Equippable_RangedWeapon), "Equip")]
+        [HarmonyPostfix]
+        public static void EquippableRangedWeaponEquipPostfix(Equippable_RangedWeapon __instance)
+        {
+            string id = __instance.itemInstance.Definition.ID;
+            WeaponForce origForce = Utils.GetOriginalWeaponForce(id);
+            if (origForce == null)
+            {
+                origForce = new WeaponForce(__instance.Damage, __instance.Damage, __instance.ImpactForce, __instance.ImpactForce);
+                Utils.AddOriginalWeaponForce(id, origForce);
+            }
+
+            float damageMultiplier = Utils.GetMelonPref<float>("RangedDamageMultiplier");
+            float forceMultiplier = Utils.GetMelonPref<float>("RangedForceMultiplier");
+            __instance.Damage      = origForce.minDamage * damageMultiplier;
+            __instance.ImpactForce = origForce.minForce * forceMultiplier;
+        }
+
         [HarmonyPatch(typeof(PlayerHealth), "TakeDamage")]
         [HarmonyPrefix]
         public static void TakeDamagePrefix(PlayerHealth __instance, ref float damage)
         {
-            damage = damage * Utils.GetMelonPref<float>("DamageTakenMultiplier");
+            damage *= Utils.GetMelonPref<float>("DamageTakenMultiplier");
         }
 
-        [HarmonyPatch(typeof(NPC), "ReceiveImpact")]
+        [HarmonyPatch(typeof(PursuitBehaviour), "UpdateArrest")]
         [HarmonyPrefix]
-        public static void NPCReceiveImpactPrefix(NPC __instance, ref Impact impact)
+        public static void UpdateArrestPrefix(ref float tick)
         {
-            Player player;
-            if (impact.IsPlayerImpact(out player))
-            {
-                impact.ImpactDamage = impact.ImpactDamage * Utils.GetMelonPref<float>("DamageDealtMultiplier");
-            }
+            float arrestSpeedMultiplier = Mathf.Max(float.Epsilon, Utils.GetMelonPref<float>("ArrestSpeedMultiplier"));
+            tick *= arrestSpeedMultiplier;
         }
     }
 }
-
