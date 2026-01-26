@@ -45,6 +45,7 @@ namespace DamageScaling
             melonPrefs.CreateEntry<float>("RangedDamageMultiplier", 1f, "Modify ranged weapon damage", false);
             melonPrefs.CreateEntry<float>("RangedForceMultiplier", 1f, "Modify ranged weapon force", false);
             melonPrefs.CreateEntry<float>("ArrestSpeedMultiplier", 1f, "Modify arrest speed", false);
+            melonPrefs.CreateEntry<bool>("DebugLog", false, "Print debug logs", false);
 
             melonPrefs.SaveToFile(false);
         }

@@ -5,7 +5,9 @@ using System.Reflection;
 using System.Reflection.Emit;
 using UnityEngine;
 using UnityEngine.Events;
-using Il2CppScheduleOne.NPCs.Behaviour;
+
+
+
 
 
 
@@ -15,7 +17,9 @@ using ScheduleOne.AvatarFramework.Equipping;
 using ScheduleOne.Combat;
 using ScheduleOne.DevUtilities;
 using ScheduleOne.Equipping;
+using ScheduleOne.ItemFramework;
 using ScheduleOne.NPCs;
+using ScheduleOne.NPCs.Behaviour;
 using ScheduleOne.PlayerScripts;
 using ScheduleOne.PlayerScripts.Health;
 using StringArray = string[];
@@ -27,6 +31,8 @@ using Il2CppScheduleOne.AvatarFramework.Equipping;
 using Il2CppScheduleOne.Combat;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.Equipping;
+using Il2CppScheduleOne.ItemFramework;
+using Il2CppScheduleOne.NPCs.Behaviour;
 using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.PlayerScripts;
 using Il2CppScheduleOne.PlayerScripts.Health;
@@ -41,6 +47,7 @@ namespace DamageScaling
         private static Assembly S1Assembly;
         private static HashSet<UnityEngine.Object> modifiedWeapons;
         private static Dictionary<string, WeaponForce> originalWeaponForces;
+        private static bool initialized = false;
 
         public static void Initialize(DamageScalingMod mod)
         {
@@ -50,11 +57,15 @@ namespace DamageScaling
 #endif
             modifiedWeapons = new HashSet<UnityEngine.Object>(new UnityObjectComparer());
             originalWeaponForces = new Dictionary<string, WeaponForce>();
+            initialized = true;
         }
 
         public static void Reset()
         {
-            modifiedWeapons.Clear();
+            if (initialized)
+            {
+                modifiedWeapons.Clear();
+            }
         }
 
         // Reflection convenience methods.
@@ -258,6 +269,14 @@ namespace DamageScaling
             Mod.LoggerInstance.Warning(message);
         }
 
+        public static void Debug(string message)
+        {
+            if (GetMelonPref<bool>("DebugLog"))
+            {
+                Mod.LoggerInstance.Msg(message);
+            }
+        }
+
         public static void PrintException(Exception e)
         {
             Warn($"Exception: {e.GetType().Name} - {e.Message}");
@@ -317,8 +336,6 @@ namespace DamageScaling
             modifiedWeapons.Add(weapon);
         }
 
-        
-
         public static WeaponForce GetOriginalWeaponForce(string id)
         {
             return originalWeaponForces.GetValueOrDefault(id);
@@ -328,7 +345,7 @@ namespace DamageScaling
         {
             if (!originalWeaponForces.ContainsKey(id))
             {
-                Log($"Added weapon {id} with damage {weaponForce.minDamage}-{weaponForce.maxDamage} and force {weaponForce.minForce}-{weaponForce.maxForce}.");
+                Debug($"Added weapon {id} with damage {weaponForce.minDamage}-{weaponForce.maxDamage} and force {weaponForce.minForce}-{weaponForce.maxForce}.");
                 originalWeaponForces.Add(id, weaponForce);
             }
         }
@@ -378,7 +395,7 @@ namespace DamageScaling
         // [HarmonyPrefix]
         public static void EquipPrefix(AvatarWeapon __instance)
         {
-            if (__instance.avatar == Player.Local.Avatar)
+            if (Utils.GetField<AvatarWeapon, Avatar>("avatar", __instance) == Player.Local.Avatar)
             {
                 if (!Utils.HasWeaponBeenAdded(__instance))
                 {
@@ -402,13 +419,12 @@ namespace DamageScaling
                 }
             }
         }
-
         
         [HarmonyPatch(typeof(Equippable_MeleeWeapon), "Equip")]
         [HarmonyPostfix]
         public static void EquippableMeleeWeaponEquipPostfix(Equippable_MeleeWeapon __instance)
         {
-            string id = __instance.itemInstance.Definition.ID;
+            string id = Utils.GetField<Equippable_MeleeWeapon, ItemInstance>("itemInstance", __instance).Definition.ID;
             WeaponForce origForce = Utils.GetOriginalWeaponForce(id);
             if (origForce == null)
             {
@@ -428,7 +444,7 @@ namespace DamageScaling
         [HarmonyPostfix]
         public static void EquippableRangedWeaponEquipPostfix(Equippable_RangedWeapon __instance)
         {
-            string id = __instance.itemInstance.Definition.ID;
+            string id = Utils.GetField<Equippable_MeleeWeapon, ItemInstance>("itemInstance", __instance).Definition.ID;
             WeaponForce origForce = Utils.GetOriginalWeaponForce(id);
             if (origForce == null)
             {
